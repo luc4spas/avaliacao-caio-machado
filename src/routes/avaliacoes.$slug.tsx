@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -6,12 +6,14 @@ import {
   ArrowLeft,
   Clock,
   Download,
+  ExternalLink,
   Info,
   MessageCircle,
   RotateCcw,
   ShieldCheck,
 } from "lucide-react";
 import { getPublishedAssessment } from "@/integrations/supabase/assessments.functions";
+import { getCurrentParticipantAccess } from "@/integrations/supabase/participant.functions";
 import { supabase } from "@/integrations/supabase/client";
 import {
   assessmentSnapshot,
@@ -19,22 +21,30 @@ import {
   buildAssessmentAnswers,
   calculateAssessmentScore,
   formatAssessmentScore,
+  getResultPageConfig,
   type Assessment,
   type AssessmentScore,
 } from "@/lib/assessments";
 import { downloadPdf } from "@/lib/pdf";
+import { isParticipantProfileComplete } from "@/lib/participant";
 import { CONFIG } from "@/config";
 
 export const Route = createFileRoute("/avaliacoes/$slug")({
   ssr: false,
+  beforeLoad: async () => {
+    const participant = await getCurrentParticipantAccess();
+    if (!participant) throw redirect({ to: "/acesso" });
+    if (!isParticipantProfileComplete(participant.profile)) {
+      throw redirect({ to: "/completar-perfil" });
+    }
+    return { participant };
+  },
   component: AssessmentFlow,
 });
 
 type Stage = "welcome" | "quiz" | "result";
 type ParticipantForm = {
   name: string;
-  email: string;
-  phone: string;
   consent: boolean;
   participantData: Record<string, string>;
 };
@@ -49,6 +59,8 @@ const input =
 
 function AssessmentFlow() {
   const { slug } = Route.useParams();
+  const { participant } = Route.useRouteContext();
+  const profile = participant.profile;
   const assessmentQuery = useQuery({
     queryKey: ["assessment", slug],
     queryFn: () => getPublishedAssessment(slug),
@@ -56,9 +68,7 @@ function AssessmentFlow() {
   const assessment = assessmentQuery.data;
   const [stage, setStage] = useState<Stage>("welcome");
   const [form, setForm] = useState<ParticipantForm>({
-    name: "",
-    email: "",
-    phone: "",
+    name: profile?.full_name ?? "",
     consent: false,
     participantData: {},
   });
@@ -82,9 +92,14 @@ function AssessmentFlow() {
         assessment_title: currentAssessment.title,
         assessment_version: currentAssessment.version,
         assessment_snapshot: assessmentSnapshot(currentAssessment),
-        patient_name: form.name.trim(),
-        patient_email: form.email.trim(),
-        patient_whatsapp: form.phone.trim(),
+        respondent_user_id: participant.user.id,
+        respondent_name: profile?.full_name ?? "",
+        patient_name: (currentAssessment.collect_participant_name
+          ? form.name
+          : (profile?.full_name ?? "")
+        ).trim(),
+        patient_email: profile?.email ?? "",
+        patient_whatsapp: profile?.whatsapp ?? "",
         participant_data: buildParticipantData(
           currentAssessment.participant_fields,
           form.participantData,
@@ -179,12 +194,23 @@ function AssessmentFlow() {
   }
 
   const currentQuestion = assessment.questions[step];
+  const resultPage = getResultPageConfig(assessment.scoring);
   const whats = () => {
     if (!result) return;
-    const message = `Olá! Meu nome é ${form.name || "(não informado)"}. Fiz a avaliação "${assessment.title}" e obtive ${formatAssessmentScore(result.score)}/100 (${result.band.label}). Gostaria de conversar com a equipe.`;
+    const message = `Olá! Meu nome é ${profile?.full_name || "(não informado)"}. Fiz a avaliação "${assessment.title}" e obtive ${formatAssessmentScore(result.score)}/100 (${result.band.label}). Gostaria de conversar com a equipe.`;
     window.open(
       `https://wa.me/${CONFIG.whatsappNumber}?text=${encodeURIComponent(message)}`,
       "_blank",
+    );
+  };
+  const downloadResult = () => {
+    if (!result) return;
+    void downloadPdf(
+      form.name,
+      assessment,
+      buildAssessmentAnswers(assessment, answers),
+      result,
+      form.participantData,
     );
   };
 
@@ -224,18 +250,26 @@ function AssessmentFlow() {
                 setStage("quiz");
               }}
             >
-              <p className="text-sm font-semibold">Seus dados</p>
-              <label className="sr-only" htmlFor="patient-name">
-                {assessment.participant_name_label}
-              </label>
-              <input
-                id="patient-name"
-                className={input}
-                placeholder={assessment.participant_name_label}
-                required={assessment.participant_name_required}
-                value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
-              />
+              <p className="text-sm font-semibold">Dados da pessoa avaliada</p>
+              {assessment.collect_participant_name ? (
+                <>
+                  <label className="sr-only" htmlFor="patient-name">
+                    {assessment.participant_name_label}
+                  </label>
+                  <input
+                    id="patient-name"
+                    className={input}
+                    placeholder={assessment.participant_name_label}
+                    required={assessment.participant_name_required}
+                    value={form.name}
+                    onChange={(event) => setForm({ ...form, name: event.target.value })}
+                  />
+                </>
+              ) : (
+                <p className="rounded-xl bg-secondary p-3 text-sm text-secondary-foreground">
+                  Nome: {profile?.full_name}
+                </p>
+              )}
               {assessment.participant_fields.map((field) => {
                 const id = `participant-${field.id}`;
                 const value = form.participantData[field.id] ?? "";
@@ -282,30 +316,6 @@ function AssessmentFlow() {
                   </label>
                 );
               })}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="sr-only" htmlFor="patient-email">
-                  E-mail
-                </label>
-                <input
-                  id="patient-email"
-                  type="email"
-                  className={input}
-                  placeholder="E-mail"
-                  value={form.email}
-                  onChange={(event) => setForm({ ...form, email: event.target.value })}
-                />
-                <label className="sr-only" htmlFor="patient-phone">
-                  WhatsApp
-                </label>
-                <input
-                  id="patient-phone"
-                  type="tel"
-                  className={input}
-                  placeholder="WhatsApp"
-                  value={form.phone}
-                  onChange={(event) => setForm({ ...form, phone: event.target.value })}
-                />
-              </div>
               <label className="flex cursor-pointer gap-3 py-2 text-sm text-muted-foreground">
                 <input
                   type="checkbox"
@@ -410,9 +420,12 @@ function AssessmentFlow() {
 
         {stage === "result" && result && (
           <motion.section key="result" {...fade} className="flex flex-col gap-6">
-            <p className="text-xs font-bold tracking-[0.25em] text-primary">
-              RESULTADO DO RASTREIO
-            </p>
+            <h1 className="text-2xl font-bold">{resultPage.title}</h1>
+            {resultPage.introduction && (
+              <p className="leading-relaxed text-muted-foreground whitespace-pre-line">
+                {resultPage.introduction}
+              </p>
+            )}
             <div className="rounded-3xl border border-border bg-card p-6 shadow-soft">
               <div className="flex items-end gap-2">
                 <span className="text-6xl font-extrabold text-primary">
@@ -472,37 +485,55 @@ function AssessmentFlow() {
             )}
             <p className="flex gap-3 text-sm text-muted-foreground">
               <Info className="size-5 shrink-0 text-primary" />
-              Este resultado é uma triagem inicial e não substitui uma avaliação profissional.
+              {resultPage.disclaimer}
             </p>
-            <button
-              type="button"
-              onClick={whats}
-              className="flex items-center justify-center gap-2 rounded-full bg-primary py-4 text-base font-bold text-primary-foreground hover:brightness-110"
-            >
-              <MessageCircle className="size-5" /> Conversar com a equipe
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                void downloadPdf(
-                  form.name,
-                  assessment,
-                  buildAssessmentAnswers(assessment, answers),
-                  result,
-                  form.participantData,
-                )
+            {resultPage.buttons.map((button) => {
+              const style =
+                button.type === "whatsapp"
+                  ? "bg-primary text-primary-foreground hover:brightness-110"
+                  : button.type === "pdf"
+                    ? "bg-secondary text-secondary-foreground hover:brightness-95"
+                    : button.type === "restart"
+                      ? "mx-auto min-h-11 text-sm text-muted-foreground hover:text-foreground"
+                      : "border border-primary bg-card text-primary hover:bg-secondary";
+              const icon =
+                button.type === "whatsapp" ? (
+                  <MessageCircle className="size-5" />
+                ) : button.type === "pdf" ? (
+                  <Download className="size-5" />
+                ) : button.type === "restart" ? (
+                  <RotateCcw className="size-4" />
+                ) : (
+                  <ExternalLink className="size-5" />
+                );
+              const className = `flex items-center justify-center gap-2 rounded-full py-4 px-5 text-base font-bold ${style}`;
+              if (button.type === "link") {
+                return (
+                  <a
+                    key={button.id}
+                    href={button.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={className}
+                  >
+                    {icon}
+                    {button.label}
+                  </a>
+                );
               }
-              className="flex items-center justify-center gap-2 rounded-full bg-secondary py-4 text-base font-bold text-secondary-foreground hover:brightness-95"
-            >
-              <Download className="size-5" /> Baixar resumo em PDF
-            </button>
-            <button
-              type="button"
-              onClick={restart}
-              className="mx-auto flex min-h-11 items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
-            >
-              <RotateCcw className="size-4" /> Refazer avaliação
-            </button>
+              const onClick =
+                button.type === "whatsapp"
+                  ? whats
+                  : button.type === "pdf"
+                    ? downloadResult
+                    : restart;
+              return (
+                <button key={button.id} type="button" onClick={onClick} className={className}>
+                  {icon}
+                  {button.label}
+                </button>
+              );
+            })}
           </motion.section>
         )}
       </AnimatePresence>

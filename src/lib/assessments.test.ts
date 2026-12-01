@@ -3,6 +3,7 @@ import {
   calculateAssessmentScore,
   buildParticipantData,
   formatAssessmentScore,
+  groupAssessmentsByCategory,
   validateAssessment,
   type AssessmentParticipantField,
   type AssessmentQuestion,
@@ -68,10 +69,28 @@ describe("calculateAssessmentScore", () => {
 });
 
 describe("validateAssessment", () => {
+  it("requires a category selected from the registered catalog", () => {
+    const error = validateAssessment({
+      slug: "sem-categoria",
+      title: "Sem categoria",
+      category: "",
+      display_order: 0,
+      questions,
+      participant_name_label: "Nome",
+      participant_fields: [],
+      scoring: { method: "average" },
+      result_bands,
+    });
+
+    expect(error).toBe("Selecione uma categoria cadastrada.");
+  });
+
   it("requires result bands to cover the full scale without gaps", () => {
     const error = validateAssessment({
       slug: "teste",
       title: "Teste",
+      category: "Teste",
+      display_order: 0,
       questions,
       participant_name_label: "Nome",
       participant_fields: [],
@@ -88,6 +107,8 @@ describe("validateAssessment", () => {
     const error = validateAssessment({
       slug: "rastreio-tea-infantil",
       title: "Rastreio de indicativos de TEA infantil",
+      category: "Infantil",
+      display_order: 1000,
       questions,
       participant_name_label: "Nome da criança",
       participant_fields: [],
@@ -103,6 +124,55 @@ describe("validateAssessment", () => {
       ],
     });
     expect(error).toBeNull();
+  });
+
+  it("allows safe external result links and rejects unsafe protocols", () => {
+    const assessment = {
+      slug: "resultado-links",
+      title: "Resultado com links",
+      category: "Adultos",
+      display_order: 0,
+      questions,
+      participant_name_label: "Nome",
+      participant_fields: [],
+      result_bands,
+      scoring: {
+        method: "sum" as const,
+        resultPage: {
+          title: "Seu resultado",
+          introduction: "",
+          disclaimer: "Orientativo.",
+          buttons: [
+            {
+              id: "product",
+              type: "link" as const,
+              label: "Ver produto",
+              url: "https://example.com/produto",
+            },
+          ],
+        },
+      },
+    };
+    expect(validateAssessment(assessment)).toBeNull();
+    expect(
+      validateAssessment({
+        ...assessment,
+        scoring: {
+          ...assessment.scoring,
+          resultPage: {
+            ...assessment.scoring.resultPage,
+            buttons: [
+              {
+                id: "product",
+                type: "link",
+                label: "Ver produto",
+                url: "javascript:alert(1)",
+              },
+            ],
+          },
+        },
+      }),
+    ).toBe("Revise o conteúdo, os botões e os links da página de resultado.");
   });
 
   it("calculates a two-decimal 0–100 mean and selects the matching band", () => {
@@ -171,6 +241,35 @@ describe("validateAssessment", () => {
     );
     expect(nearUpperBoundary.score).toBe(39.58);
     expect(nearUpperBoundary.band.label).toBe("Indicativos leves");
+  });
+
+  describe("groupAssessmentsByCategory", () => {
+    it("groups assessments in catalog order and sends blank categories to the default group", () => {
+      const groups = groupAssessmentsByCategory([
+        { id: "adult-1", category: "Adultos", display_order: 2000 },
+        { id: "other", category: "", display_order: 3000 },
+        { id: "child", category: "Infantil", display_order: 1000 },
+        { id: "adult-2", category: "adultos", display_order: 4000 },
+      ]);
+
+      expect(groups).toEqual([
+        {
+          category: "Infantil",
+          assessments: [{ id: "child", category: "Infantil", display_order: 1000 }],
+        },
+        {
+          category: "Adultos",
+          assessments: [
+            { id: "adult-1", category: "Adultos", display_order: 2000 },
+            { id: "adult-2", category: "adultos", display_order: 4000 },
+          ],
+        },
+        {
+          category: "Outras avaliações",
+          assessments: [{ id: "other", category: "", display_order: 3000 }],
+        },
+      ]);
+    });
   });
 
   it("normalizes configured participant values and enforces numeric limits", () => {

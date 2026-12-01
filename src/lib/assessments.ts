@@ -31,10 +31,24 @@ export type ResultBand = {
   description: string;
   risk: AssessmentRisk;
 };
+export type ResultPageButtonType = "whatsapp" | "pdf" | "restart" | "link";
+export type ResultPageButton = {
+  id: string;
+  type: ResultPageButtonType;
+  label: string;
+  url?: string;
+};
+export type ResultPageConfig = {
+  title: string;
+  introduction: string;
+  disclaimer: string;
+  buttons: ResultPageButton[];
+};
 export type ScoringConfig = {
   method: ScoringMethod;
   decimalPlaces?: 0 | 2;
   resultLabel?: string;
+  resultPage?: ResultPageConfig;
 };
 
 export type Assessment = Omit<
@@ -46,6 +60,21 @@ export type Assessment = Omit<
   result_bands: ResultBand[];
   scoring: ScoringConfig;
 };
+
+export function groupAssessmentsByCategory<
+  T extends Pick<Assessment, "category" | "display_order">,
+>(assessments: T[]): Array<{ category: string; assessments: T[] }> {
+  const groups = new Map<string, { category: string; assessments: T[] }>();
+  const ordered = [...assessments].sort((a, b) => a.display_order - b.display_order);
+  for (const assessment of ordered) {
+    const category = assessment.category.trim() || "Outras avaliações";
+    const key = category.toLocaleLowerCase("pt-BR");
+    const group = groups.get(key) ?? { category, assessments: [] };
+    group.assessments.push(assessment);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
 
 export type AssessmentAnswer = {
   questionId: string;
@@ -68,6 +97,76 @@ export type AssessmentScore = {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+export function createDefaultResultPageConfig(): ResultPageConfig {
+  return {
+    title: "Resultado do rastreio",
+    introduction: "",
+    disclaimer: "Este resultado é uma triagem inicial e não substitui uma avaliação profissional.",
+    buttons: [
+      { id: "whatsapp", type: "whatsapp", label: "Conversar com a equipe" },
+      { id: "pdf", type: "pdf", label: "Baixar resumo em PDF" },
+      { id: "restart", type: "restart", label: "Refazer avaliação" },
+    ],
+  };
+}
+
+export function getResultPageConfig(scoring: ScoringConfig): ResultPageConfig {
+  return scoring.resultPage ?? createDefaultResultPageConfig();
+}
+
+function isResultPageButtonType(value: unknown): value is ResultPageButtonType {
+  return value === "whatsapp" || value === "pdf" || value === "restart" || value === "link";
+}
+
+function parseResultPage(value: unknown): ResultPageConfig | null {
+  if (!isRecord(value)) return null;
+  const { title, introduction, disclaimer, buttons } = value;
+  if (
+    typeof title !== "string" ||
+    typeof introduction !== "string" ||
+    typeof disclaimer !== "string" ||
+    !Array.isArray(buttons)
+  ) {
+    return null;
+  }
+  const parsedButtons = buttons.map((button): ResultPageButton | null => {
+    if (!isRecord(button)) return null;
+    const { id, type, label, url } = button;
+    if (
+      typeof id !== "string" ||
+      !id.trim() ||
+      !isResultPageButtonType(type) ||
+      typeof label !== "string" ||
+      (url !== undefined && typeof url !== "string") ||
+      (type === "link" && (typeof url !== "string" || !isSafeResultLink(url)))
+    ) {
+      return null;
+    }
+    return { id, type, label, ...(typeof url === "string" ? { url } : {}) };
+  });
+  if (
+    parsedButtons.some((button) => button === null) ||
+    new Set(parsedButtons.map((button) => button?.id)).size !== parsedButtons.length
+  ) {
+    return null;
+  }
+  return {
+    title,
+    introduction,
+    disclaimer,
+    buttons: parsedButtons as ResultPageButton[],
+  };
+}
+
+function isSafeResultLink(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 function isRisk(value: unknown): value is AssessmentRisk {
   return (
@@ -179,10 +278,12 @@ function parseScoring(value: unknown): ScoringConfig | null {
   const method = value["method"];
   const decimalPlaces = value["decimalPlaces"];
   const resultLabel = value["resultLabel"];
+  const resultPage = value["resultPage"];
   if (
     (method !== "sum" && method !== "weighted_sum" && method !== "average") ||
     (decimalPlaces !== undefined && decimalPlaces !== 0 && decimalPlaces !== 2) ||
-    (resultLabel !== undefined && typeof resultLabel !== "string")
+    (resultLabel !== undefined && typeof resultLabel !== "string") ||
+    (resultPage !== undefined && !parseResultPage(resultPage))
   ) {
     return null;
   }
@@ -190,6 +291,8 @@ function parseScoring(value: unknown): ScoringConfig | null {
     method,
     ...(decimalPlaces === 0 || decimalPlaces === 2 ? { decimalPlaces } : {}),
     ...(typeof resultLabel === "string" ? { resultLabel } : {}),
+    resultPage:
+      resultPage === undefined ? createDefaultResultPageConfig() : parseResultPage(resultPage)!,
   };
 }
 
@@ -204,7 +307,13 @@ export function parseAssessment(row: Tables<"assessments">): Assessment {
     questions.length === 0 ||
     questions.some((question) => question === null) ||
     participantFields.some((field) => field === null) ||
+    typeof row.collect_participant_name !== "boolean" ||
     !row.participant_name_label.trim() ||
+    typeof row.category !== "string" ||
+    !row.category.trim() ||
+    row.category.length > 80 ||
+    !Number.isInteger(row.display_order) ||
+    row.display_order < 0 ||
     resultBands.length === 0 ||
     resultBands.some((band) => band === null) ||
     !scoring
@@ -225,6 +334,8 @@ export function validateAssessment(
     Assessment,
     | "slug"
     | "title"
+    | "category"
+    | "display_order"
     | "questions"
     | "participant_fields"
     | "participant_name_label"
@@ -240,11 +351,38 @@ export function validateAssessment(
   ) {
     return "Revise as configurações de exibição do resultado.";
   }
+  const resultPage = getResultPageConfig(assessment.scoring);
+  if (
+    !resultPage.title.trim() ||
+    resultPage.title.length > 120 ||
+    resultPage.introduction.length > 2000 ||
+    resultPage.disclaimer.length > 2000 ||
+    resultPage.buttons.length > 12 ||
+    resultPage.buttons.some(
+      (button) =>
+        !button.id.trim() ||
+        !button.label.trim() ||
+        button.label.length > 80 ||
+        !isResultPageButtonType(button.type) ||
+        (button.type === "link" && (!button.url || !isSafeResultLink(button.url))),
+    ) ||
+    new Set(resultPage.buttons.map((button) => button.id)).size !== resultPage.buttons.length
+  ) {
+    return "Revise o conteúdo, os botões e os links da página de resultado.";
+  }
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(assessment.slug)) {
     return "O endereço deve conter apenas letras minúsculas, números e hífens.";
   }
   if (!assessment.title.trim() || assessment.title.length > 120) {
     return "Informe um título com até 120 caracteres.";
+  }
+  if (!assessment.category.trim()) return "Selecione uma categoria cadastrada.";
+  if (
+    assessment.category.length > 80 ||
+    !Number.isInteger(assessment.display_order) ||
+    assessment.display_order < 0
+  ) {
+    return "Revise a categoria e a posição da avaliação no catálogo.";
   }
   if (!assessment.participant_name_label.trim() || assessment.participant_name_label.length > 120) {
     return "Informe o rótulo do nome do participante, com até 120 caracteres.";
@@ -456,6 +594,7 @@ export function assessmentSnapshot(assessment: Assessment): Json {
     slug: assessment.slug,
     title: assessment.title,
     version: assessment.version,
+    collect_participant_name: assessment.collect_participant_name,
     participant_name_label: assessment.participant_name_label,
     participant_name_required: assessment.participant_name_required,
     participant_fields: assessment.participant_fields.map((field) => ({
@@ -479,7 +618,10 @@ export function assessmentSnapshot(assessment: Assessment): Json {
         value: option.value,
       })),
     })),
-    scoring: { method: assessment.scoring.method },
+    scoring: {
+      method: assessment.scoring.method,
+      result_page: getResultPageConfig(assessment.scoring),
+    },
     result_bands: assessment.result_bands.map((band) => ({
       min: band.min,
       max: band.max,
