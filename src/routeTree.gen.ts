@@ -14,6 +14,7 @@ import { Route as AcessoRouteImport } from './routes/acesso'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as CadastroRouteImport } from './routes/cadastro'
 import { Route as CompletarPerfilRouteImport } from './routes/completar-perfil'
+import { Route as EntrarRouteImport } from './routes/entrar'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as RecuperarSenhaRouteImport } from './routes/recuperar-senha'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
@@ -47,6 +48,11 @@ const CadastroRoute = CadastroRouteImport.update({
 const CompletarPerfilRoute = CompletarPerfilRouteImport.update({
   id: '/completar-perfil',
   path: '/completar-perfil',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EntrarRoute = EntrarRouteImport.update({
+  id: '/entrar',
+  path: '/entrar',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -101,6 +107,7 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AdminRouteWithChildren
   '/cadastro': typeof CadastroRoute
   '/completar-perfil': typeof CompletarPerfilRoute
+  '/entrar': typeof EntrarRoute
   '/login': typeof LoginRoute
   '/recuperar-senha': typeof RecuperarSenhaRoute
   '/reset-password': typeof ResetPasswordRoute
@@ -116,6 +123,7 @@ export interface FileRoutesByTo {
   '/acesso': typeof AcessoRoute
   '/cadastro': typeof CadastroRoute
   '/completar-perfil': typeof CompletarPerfilRoute
+  '/entrar': typeof EntrarRoute
   '/login': typeof LoginRoute
   '/recuperar-senha': typeof RecuperarSenhaRoute
   '/reset-password': typeof ResetPasswordRoute
@@ -133,6 +141,7 @@ export interface FileRoutesById {
   '/admin': typeof AdminRouteWithChildren
   '/cadastro': typeof CadastroRoute
   '/completar-perfil': typeof CompletarPerfilRoute
+  '/entrar': typeof EntrarRoute
   '/login': typeof LoginRoute
   '/recuperar-senha': typeof RecuperarSenhaRoute
   '/reset-password': typeof ResetPasswordRoute
@@ -151,6 +160,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/cadastro'
     | '/completar-perfil'
+    | '/entrar'
     | '/login'
     | '/recuperar-senha'
     | '/reset-password'
@@ -166,6 +176,7 @@ export interface FileRouteTypes {
     | '/acesso'
     | '/cadastro'
     | '/completar-perfil'
+    | '/entrar'
     | '/login'
     | '/recuperar-senha'
     | '/reset-password'
@@ -182,6 +193,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/cadastro'
     | '/completar-perfil'
+    | '/entrar'
     | '/login'
     | '/recuperar-senha'
     | '/reset-password'
@@ -199,6 +211,7 @@ export interface RootRouteChildren {
   AdminRoute: typeof AdminRouteWithChildren
   CadastroRoute: typeof CadastroRoute
   CompletarPerfilRoute: typeof CompletarPerfilRoute
+  EntrarRoute: typeof EntrarRoute
   LoginRoute: typeof LoginRoute
   RecuperarSenhaRoute: typeof RecuperarSenhaRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
@@ -241,6 +254,13 @@ declare module '@tanstack/react-router' {
       path: '/completar-perfil'
       fullPath: '/completar-perfil'
       preLoaderRoute: typeof CompletarPerfilRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/entrar': {
+      id: '/entrar'
+      path: '/entrar'
+      fullPath: '/entrar'
+      preLoaderRoute: typeof EntrarRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -331,6 +351,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminRoute: AdminRouteWithChildren,
   CadastroRoute: CadastroRoute,
   CompletarPerfilRoute: CompletarPerfilRoute,
+  EntrarRoute: EntrarRoute,
   LoginRoute: LoginRoute,
   RecuperarSenhaRoute: RecuperarSenhaRoute,
   ResetPasswordRoute: ResetPasswordRoute,

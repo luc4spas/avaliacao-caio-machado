@@ -68,7 +68,7 @@ function RecoverParticipantPassword() {
           </form>
         )}
         <Link
-          to="/acesso"
+          to="/entrar"
           className="mt-4 inline-flex min-h-11 items-center text-sm font-semibold text-primary"
         >
           Voltar ao acesso

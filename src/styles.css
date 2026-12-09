@@ -140,3 +140,26 @@
 @layer base {
   body { font-family: var(--font-sans); background-image: var(--glow); background-attachment: fixed; }
 }
+
+@keyframes participant-login-gradient-drift {
+  0%,
+  100% {
+    transform: scale(1.04) translate3d(0, 0, 0);
+  }
+
+  50% {
+    transform: scale(1.08) translate3d(-1%, 1%, 0);
+  }
+}
+
+.participant-login-gradient {
+  animation: participant-login-gradient-drift 24s ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .participant-login-gradient {
+    animation: none;
+    will-change: auto;
+  }
+}
